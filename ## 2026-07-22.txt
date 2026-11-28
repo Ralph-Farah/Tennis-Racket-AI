@@ -1,0 +1,81 @@
+## 2026-07-22 · Step 1d / Step 5 · Training and improving the model (written on 28 Nov from my notes and chat history)
+
+**Goal today:** Get a four-class model (forehand, backhand, idle, serve) that reaches at least 85% accuracy, then start putting it on the board.
+
+### Timeline
+
+**1. Deployment said I did not have enough data.**
+- I trained the model, but Deployment reported not enough data. I ran the Dashboard train/test split, and the message stayed.
+- Cause: the split changed the training data, so the features and the trained model were out of date. Each label also needs clips in both the Training and Test tabs, and the split is random, so a label can miss out.
+- Fix: Generate features, retrain, then check the Training and Test tabs for clips of every label. Where a label had none in Test, move whole clips across. [Did I move any clips by hand? How many per label?]
+- Result: Deployment and Model testing worked.
+- Lesson: after any change to the data or the split, regenerate the features and retrain, in that order.
+
+**2. First model: 88.7% (validation).**
+- Accuracy 88.7%, loss 0.37. Precision, recall and F1 weighted average 0.89. ROC area 0.97.
+- Confusion matrix (what it really was, down the left; correct answers in bold):
+
+| Real \ Predicted | forehand | backhand | idle      | serve     |
+|        ---       |   ---    |   ---    |    ---    |    ---    |
+| forehand         |**93.6%** | 4.5%     | 1.8%      | 0%        |
+| backhand         | 7.2%     | **86.4%**| 6.4%      | 0%        |
+| idle             | 3.5%     | 5.6%     | **90.9%** | 0%        |
+| serve            | 14.6%    | 2.4%     | 1.2%      | **81.7%** |
+
+- Weakest: serve (81.7%), with 14.6% of serves labelled forehand.
+- 88.7% is the validation score, not the real test. Studio holds back part of the training windows to check progress, but neighbouring windows from the same clip look almost identical, so this score flatters the model. The honest number comes from Model testing on clips set aside before training. 
+- ROC 0.97 means mistakes are mostly close calls: the right class is usually at or near the top.
+- Data explorer: the right side had clean clusters, almost all correct. The left side was a messy area where all four classes mixed, and nearly all the errors were there.
+- Example error I inspected: backhand.77tk57nk, window 4000 to 6000 ms, labelled backhand but predicted idle. The window was mostly quiet with one spike. A clip has one label and every window in it inherits it, including the pauses between strokes, so a mostly-pause window really does look like idle. That is a labelling problem, not only a model problem.
+
+**3. Added 1 more minute of serve data: 85.5%.**
+- I did not re-run the Dashboard split, because it would re-deal every clip and make the before and after comparison meaningless. I regenerated the features and retrained.
+- Accuracy 85.5%, loss 0.47.
+
+| Real \ Predicted | forehand | backhand | idle      | serve     |
+| ---              |    ---   |    ---   |    ---    |   ---     |
+| forehand         | **75.6%**| 8.9%     | 6.5%      | 8.9%      |
+| backhand         | 5%       | **80%**  | 13.3%     | 1.7%      |
+| idle             | 0%       | 6.3%     | **93.0%** | 0.7%      |
+| serve            | 0.8%     | 4.6%     | 3.1%      | **91.6%** |
+
+- Serve improved a lot: 81.7% to 91.6%, and serve labelled forehand fell from 14.6% to 0.8%.
+- But forehand dropped from 93.6% to 75.6% and backhand from 86.4% to 80%, and backhand labelled idle rose from 6.4% to 13.3%.
+- My explanation: more serve windows pulled the model towards serve at the cost of forehand and backhand; the backhand-to-idle confusion matches the pause-window labelling problem above; and part of the change is noise, because the percentages rest on few windows (one window moves a number by about 2 points) and Studio picks a different random validation set every training.
+- Lesson: adding data for one class can hurt the others. Compare matrices, not only the headline number.
+
+**4. Retrained after working on the idle data: 90.1%.**
+- Accuracy 90.1%, loss 0.29.
+
+| Real \ Predicted | forehand | backhand  | idle      | serve     |
+| ---              |    ---   |    ---    |    ---    |    ---    |
+| forehand         | **80%**  | 11.9%     | 0.7%      | 7.4%      |
+| backhand         | 0.9%     | **94.8%** | 2.6%      | 1.7%      |
+| idle             | 0%       | 2.2%      | **97.8%** | 0%        |
+| serve            | 6.8%     | 4.5%      | 0%        | **88.6%** |
+
+- Backhand improved from 80% to 94.8%, and backhand labelled idle fell from 13.3% to 2.6%. That fits the explanation: better idle data separated the pause windows from real backhands.
+- Weakest now: forehand (80%), confused with backhand (11.9%) and serve (7.4%). Serve slipped three points, which is within the noise.
+
+### Summary of the three versions
+
+| Version                  | Accuracy (validation) | Loss | Weakest class |
+| ---                      |        ---            | ---  | ---           |
+| Baseline                 | 88.7%                 | 0.37 | serve 81.7%   |
+| + 1 minute of serve data | 85.5%                 | 0.47 | forehand 75.6%|
+| + idle data work         | 90.1%                 | 0.29 | forehand 80%  |
+
+**5. Deploying.**
+- I built the Arduino library from Deployment and downloaded the ZIP. I did not extract it: Sketch → Include Library → Add .ZIP Library installs it, and I answer yes if it asks to replace an old copy.
+- Warning I was given: my data explorer showed six axes (accX, accY, accZ, gyrX, gyrY, gyrZ). Edge Impulse's stock accelerometer example only accepts three, so a six-axis model will fail with #error "Invalid model for current sensor". That is expected, and is why Step 5 has me use my own sensor_raw code to fill the buffer with all six values in the same order and units I trained on. [What I decided: retrain on accelerometer only for a quick test, or keep six axes and edit the example]
+
+**6. I realised I had skipped Step 4.**
+- I went back to Step 4: reading the signals (time and frequency plots), choosing the filter from the data, and seeing aliasing. The filter and the sampling rate should come from my own analysis, before I tune the model further.
+
+### What I learned today
+- The validation score is a progress check. Model testing on clips set aside beforehand is the real exam.
+- Every change to the data needs: Generate features, then retrain.
+- Never re-run the Dashboard split after comparing results. It re-deals all clips.
+- A clip has one label, so pauses inside a clip look like idle. Crop clips to the stroke and a short lead-in.
+- More data for one class can lower the others.
+- Small numbers of windows make percentages jump, so a few points of change can be noise.
